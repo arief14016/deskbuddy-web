@@ -2,7 +2,7 @@
 
 Prototipe lokal DeskBuddy: React, TypeScript, Vite, Tailwind CSS, Node.js/Express, dan PostgreSQL. Dashboard “Ngobrol dengan Sisi” menampilkan percakapan, tombol ekspresi, serta pratinjau mata Sisi yang responsif. Balasan n8n tampil di web, sedangkan perangkat fisik menerima ekspresi. Status ekspresi berubah menjadi tampil setelah perangkat mengirim ACK.
 
-Dashboard membaca API lokal; status `Online` dihitung jika heartbeat terakhir berumur paling lama 90 detik. UI memperbarui data perangkat dan status perintah setiap 3 detik. API daftar perangkat saat ini terbuka untuk pengujian lokal saja—belum ada autentikasi pengguna dan pemeriksaan kepemilikan perangkat.
+Dashboard memakai akun email/kata sandi dengan hash bcrypt dan cookie sesi HttpOnly. Setiap permintaan web hanya melihat perangkat yang dimiliki akun aktif; status `Online` dihitung jika heartbeat terakhir berumur paling lama 90 detik. Aksi chat/rename tetap dibatasi ke localhost pada mode non-production.
 
 ## Prasyarat
 
@@ -14,7 +14,7 @@ Node.js dan PostgreSQL lokal. Buat database kosong bernama `deskbuddy_local` (mi
 npm install
 ```
 
-Buat file `.env` lokal (jangan commit) dengan `DATABASE_URL`, `DEVICE_ID`, `DEVICE_NAME`, dan `DEVICE_TOKEN`. Token perangkat untuk seed minimal 24 karakter. Tambahkan `N8N_MOCK=true` untuk mencoba chat tanpa webhook. Untuk webhook nyata, isi `N8N_MOCK=false` dan `N8N_WEBHOOK_URL`; `N8N_WEBHOOK_TOKEN` opsional. Jangan gunakan token contoh pada perangkat nyata.
+Buat file `.env` lokal (jangan commit) dari `.env.example`, lalu isi `DATABASE_URL`, `SESSION_SECRET`, `ADMIN_LOCAL_SECRET`, `DEVICE_ID`, `DEVICE_NAME`, dan `DEVICE_TOKEN`. `SESSION_SECRET` wajib di production dan harus berupa nilai acak kuat. Token perangkat untuk seed minimal 24 karakter. Tambahkan `N8N_MOCK=true` untuk mencoba chat tanpa webhook. Untuk webhook nyata, isi `N8N_MOCK=false` dan `N8N_WEBHOOK_URL`; `N8N_WEBHOOK_TOKEN` opsional. Jangan gunakan token contoh pada perangkat nyata.
 
 Jalankan migration dan seed:
 
@@ -32,6 +32,20 @@ npm run dev
 
 Buka URL Vite. Proxy `/api` meneruskan request ke API pada `localhost:3001` (port dapat diubah melalui `API_PORT`).
 
+## Akun, kepemilikan, dan aktivasi
+
+Migration `004_accounts_ownership_activation.sql` menambahkan akun, pemilik aktif perangkat, dan hash kode aktivasi. Jalankan `npm run db:migrate` setelah mengisi `.env`; perangkat yang telah di-seed tetap belum dimiliki hingga diklaim. Akun baru dibuat melalui layar masuk/daftar. Password minimal 10 karakter; cookie sesi HttpOnly, SameSite=Lax, Secure hanya di production (HTTPS).
+
+Buat kode sekali pakai untuk perangkat yang sudah terdaftar, hanya dari admin lokal. Nilai kode asli hanya dicetak sekali:
+
+```bash
+npm run activation:create -- DB-C3-0001
+```
+
+Perintah ini membutuhkan `ADMIN_LOCAL_SECRET` di konfigurasi lokal. Kode disimpan sebagai SHA-256 hash. Pengguna masuk, memasukkan kode di “Tambah DeskBuddy”, lalu diarahkan ke Edit profil. Kode salah/terpakai memberi pesan umum. Klaim update pemilik dan tandai kode terpakai dilakukan dalam transaksi; Device ID dan token perangkat tidak berubah.
+
+Dashboard list, profil, chat, serta ekspresi pengguna dibatasi berdasarkan `owner_id`. API ESP32 heartbeat, pending, dan ACK tetap memakai Bearer token perangkat dan tidak bergantung pada sesi pengguna.
+
 ## Chat lokal
 
 Dengan `N8N_MOCK=true` (default saat development), kirim pesan dari kotak chat atau pilih Senang, Penasaran, Berpikir, maupun Mengantuk. Mock membalas dengan teks uji. Perangkat offline tetap dapat menggunakan layanan chat; ekspresi akan menunggu sampai ESP32 mengambilnya. Gunakan `npm run test:api` untuk memverifikasi mock, kontrak perangkat, ACK, dan penanganan kegagalan webhook.
@@ -44,7 +58,7 @@ Dengan `N8N_MOCK=true` (default saat development), kirim pesan dari kotak chat a
 
 Dashboard mengirim chat ke Node API, tidak langsung ke n8n. Saat development `N8N_MOCK=true` adalah default dan menghasilkan ekspresi `happy` serta balasan mock, sehingga alur UI dapat dicoba tanpa webhook. Untuk webhook sungguhan, atur `N8N_MOCK=false`, `N8N_WEBHOOK_URL`, dan opsional `N8N_WEBHOOK_TOKEN` di `.env`. Rahasia hanya dibaca server. Request ke webhook berbentuk `{ "deviceId": "...", "text": "..." }`; respons harus `{ "expression": "happy|curious|thinking|sleepy", "replyText": "..." }`, dengan `replyText` opsional. Timeout webhook 8 detik; kegagalan ditampilkan sebagai error pada chat dan tidak mengganti ekspresi pending sebelumnya.
 
-Aksi chat dibatasi ke request loopback dan non-production. Jangan ekspos API development ini ke jaringan publik. UI tidak mengirim token perangkat.
+Aksi chat memerlukan sesi pemilik dan hanya tersedia pada request loopback non-production. Rename profil memerlukan sesi pemilik. Pembuatan kode via API admin menggunakan `x-admin-secret: <ADMIN_LOCAL_SECRET>`; CLI lokal adalah cara yang disarankan. Jangan ekspos API development ini ke jaringan publik. UI tidak mengirim token perangkat.
 
 ## Kontrak ekspresi ESP32
 
